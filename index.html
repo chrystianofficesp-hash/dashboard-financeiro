@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard Financeiro Profissional</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+
+  <style>
+    body {
+      background:
+        linear-gradient(135deg, rgba(255,255,255,0.95), rgba(240,249,255,0.92));
+      min-height: 100vh;
+      color: #0f172a;
+    }
+
+    .glass {
+      background: rgba(255,255,255,0.55);
+      backdrop-filter: blur(18px);
+      border: 1px solid rgba(255,255,255,0.6);
+      box-shadow: 0 10px 30px rgba(15,23,42,0.08);
+      transition: all 0.3s ease;
+    }
+
+    .glass:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 20px 40px rgba(15,23,42,0.12);
+    }
+
+    .card-gradient {
+      background:
+        linear-gradient(135deg, rgba(255,255,255,0.65), rgba(219,234,254,0.45));
+    }
+
+    .table-scroll::-webkit-scrollbar {
+      height: 8px;
+      width: 8px;
+    }
+
+    .table-scroll::-webkit-scrollbar-thumb {
+      background: rgba(15,23,42,0.15);
+      border-radius: 999px;
+    }
+
+    .glow {
+      box-shadow: 0 0 25px rgba(59,130,246,0.08);
+    }
+
+    .animated-title {
+      background: linear-gradient(to right, #2563eb, #7c3aed);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+  </style>
+</head>
+<body class="text-slate-900 min-h-screen p-6">
+
+  <div class="max-w-7xl mx-auto">
+
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
+      <div>
+        <h1 class="text-5xl font-black animated-title">Dashboard Financeiro</h1>
+        <p class="text-slate-800 mt-2">Upload automático de Excel (.xlsx) ou CSV</p>
+      </div>
+
+      <div class="glass rounded-2xl p-4">
+        <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" class="text-sm">
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 mb-8">
+
+      <div class="glass card-gradient glow rounded-3xl p-6">
+        <p class="text-slate-800 mb-2">Faturamento</p>
+        <h2 id="faturamento" class="text-3xl font-bold">R$ 0,00</h2>
+      </div>
+
+      <div class="glass card-gradient glow rounded-3xl p-6">
+        <p class="text-slate-800 mb-2">Lucro Líquido</p>
+        <h2 id="lucro" class="text-3xl font-bold">R$ 0,00</h2>
+      </div>
+
+      <div class="glass card-gradient glow rounded-3xl p-6">
+        <p class="text-slate-800 mb-2">Gastos Totais</p>
+        <h2 id="gastos" class="text-3xl font-bold">R$ 0,00</h2>
+      </div>
+
+      <div class="glass card-gradient glow rounded-3xl p-6">
+        <p class="text-slate-800 mb-2">Fluxo de Caixa</p>
+        <h2 id="fluxo" class="text-3xl font-bold">R$ 0,00</h2>
+      </div>
+
+    </div>
+
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-6">
+
+      <div class="glass rounded-3xl p-5">
+        <h3 class="text-xl font-semibold mb-4">Fluxo Mensal</h3>
+        <div id="barChart"></div>
+      </div>
+
+      <div class="glass rounded-3xl p-5">
+        <h3 class="text-xl font-semibold mb-4">Categorias de Gastos</h3>
+        <div id="pieChart"></div>
+      </div>
+
+    </div>
+
+    <div class="glass rounded-3xl p-5 mb-6">
+      <h3 class="text-xl font-semibold mb-4">Crescimento Financeiro</h3>
+      <div id="lineChart"></div>
+    </div>
+
+    <div class="glass rounded-3xl p-5 overflow-auto table-scroll max-h-[600px]">
+      <div class="flex items-center justify-between mb-4">
+        <h3 class="text-xl font-semibold">Movimentações</h3>
+        <span id="rowCount" class="text-sm text-slate-800">0 registros</span>
+      </div>
+
+      <table class="w-full text-left text-sm">
+        <thead class="sticky top-0 bg-slate-200/90 z-10">
+          <tr class="border-b border-slate-200 text-slate-800 uppercase tracking-wider text-xs">
+            <th class="p-3">Data</th>
+            <th class="p-3">Categoria</th>
+            <th class="p-3">Tipo</th>
+            <th class="p-3">Valor</th>
+          </tr>
+        </thead>
+
+        <tbody id="tableBody" class="text-slate-800"></tbody>
+      </table>
+    </div>
+
+  </div>
+
+  <script>
+
+    let barChart;
+    let pieChart;
+    let lineChart;
+
+    document.getElementById('fileInput').addEventListener('change', handleFile);
+
+    function handleFile(e) {
+
+      const file = e.target.files[0];
+
+      if (!file) return;
+
+      const reader = new FileReader();
+
+      reader.onload = function(event) {
+
+        try {
+
+          const fileData = new Uint8Array(event.target.result);
+
+          const workbook = XLSX.read(fileData, {
+            type: 'array',
+            cellDates: true
+          });
+
+          const sheet = workbook.Sheets[workbook.SheetNames[0]];
+
+          const jsonData = XLSX.utils.sheet_to_json(sheet, {
+            blankrows: false,
+            raw: true,
+            defval: ''
+          });
+
+          processData(jsonData);
+
+        } catch(error) {
+          console.error(error);
+          alert('Erro ao ler o arquivo. Verifique o formato da planilha.');
+        }
+      };
+
+      reader.readAsArrayBuffer(file);
+    }
+
+    function processData(data) {
+
+      console.log(`Total de linhas carregadas: ${data.length}`);
+
+      let faturamento = 0;
+      let gastos = 0;
+
+      const categorias = {};
+      const mensal = {};
+
+      const tableBody = document.getElementById('tableBody');
+      const rowCount = document.getElementById('rowCount');
+
+      tableBody.innerHTML = '';
+
+      let tableRows = '';
+      let validRows = 0;
+
+      data.forEach(item => {
+
+        let valor = parseBrazilianCurrency(item.valor);
+
+        const tipo = String(item.tipo || '').trim().toLowerCase();
+        const categoria = String(item.categoria || 'Outros').trim();
+        const dataMov = formatDate(item.data);
+
+        if (tipo.includes('saida') && valor > 0) {
+          valor = -valor;
+        }
+
+        if (tipo.includes('entrada') && valor < 0) {
+          valor = Math.abs(valor);
+        }
+
+        if (isNaN(valor)) {
+          return;
+        }
+
+        let mes = 'Sem data';
+
+        const match = dataMov.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+
+        if (match) {
+          mes = `${match[3]}-${match[2]}`;
+        }
+
+        if (valor > 0) {
+          faturamento += valor;
+        } else {
+          gastos += Math.abs(valor);
+          categorias[categoria] = (categorias[categoria] || 0) + Math.abs(valor);
+        }
+
+        mensal[mes] = (mensal[mes] || 0) + valor;
+
+        tableRows += `
+          <tr class="border-b border-slate-300 hover:bg-slate-200/60 transition text-slate-900">
+            <td class="p-3 whitespace-nowrap">${dataMov}</td>
+            <td class="p-3">${categoria}</td>
+            <td class="p-3 capitalize">${tipo}</td>
+            <td class="p-3 ${valor < 0 ? 'text-red-600' : 'text-emerald-600'} font-semibold">
+              ${formatMoney(valor)}
+            </td>
+          </tr>
+        `;
+
+        validRows++;
+
+      });
+
+      tableBody.innerHTML = tableRows;
+      rowCount.innerText = `${validRows} registros carregados`;
+
+      const lucro = faturamento - gastos;
+
+      document.getElementById('faturamento').innerText = formatMoney(faturamento);
+      document.getElementById('gastos').innerText = formatMoney(gastos);
+      document.getElementById('lucro').innerText = formatMoney(lucro);
+      document.getElementById('fluxo').innerText = formatMoney(lucro);
+
+      const mensalOrdenado = Object.keys(mensal)
+        .filter(key => key !== 'Sem data')
+        .sort()
+        .reduce((acc, key) => {
+          acc[key] = mensal[key];
+          return acc;
+        }, {});
+
+      renderBarChart(mensalOrdenado);
+      renderPieChart(categorias);
+      renderLineChart(mensalOrdenado);
+    }
+
+    function formatDate(value) {
+
+      if (!value) {
+        return 'Sem data';
+      }
+
+      if (typeof value === 'number') {
+
+        const excelDate = XLSX.SSF.parse_date_code(value);
+
+        if (!excelDate) {
+          return 'Sem data';
+        }
+
+        const dia = String(excelDate.d).padStart(2, '0');
+        const mes = String(excelDate.m).padStart(2, '0');
+        const ano = excelDate.y;
+
+        return `${dia}/${mes}/${ano}`;
+      }
+
+      if (value instanceof Date && !isNaN(value)) {
+
+        const dia = String(value.getDate()).padStart(2, '0');
+        const mes = String(value.getMonth() + 1).padStart(2, '0');
+        const ano = value.getFullYear();
+
+        return `${dia}/${mes}/${ano}`;
+      }
+
+      let text = String(value).trim();
+
+      text = text.replace(/[^\d/\-]/g, '');
+
+      if (/^\d{2}\/\d{2}\/\d{4}$/.test(text)) {
+        return text;
+      }
+
+      if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+
+        const parts = text.split('-');
+
+        return `${parts[2]}/${parts[1]}/${parts[0]}`;
+      }
+
+      return 'Sem data';
+    }
+
+    function parseBrazilianCurrency(value) {
+
+      if (value === null || value === undefined || value === '') {
+        return 0;
+      }
+
+      if (typeof value === 'number') {
+        return value;
+      }
+
+      let cleaned = String(value)
+        .normalize('NFKD')
+        .replace(/[^0-9,.-]/g, '')
+        .trim();
+
+      const negative = cleaned.includes('-');
+
+      cleaned = cleaned.replace(/-/g, '');
+      cleaned = cleaned.replace(/\./g, '');
+      cleaned = cleaned.replace(',', '.');
+
+      const number = parseFloat(cleaned);
+
+      if (isNaN(number)) {
+        console.warn('Valor inválido:', value);
+        return 0;
+      }
+
+      return negative ? -number : number;
+    }
+
+    function formatMoney(value) {
+
+      return Number(value).toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL'
+      });
+    }
+
+    function renderBarChart(data) {
+
+      if (barChart) {
+        barChart.destroy();
+      }
+
+      barChart = new ApexCharts(document.querySelector('#barChart'), {
+        chart: {
+          type: 'bar',
+          height: 350,
+          toolbar: {
+            show: false
+          },
+          background: 'transparent'
+        },
+        theme: {
+          mode: 'light'
+        },
+        series: [{
+          name: 'Fluxo',
+          data: Object.values(data)
+        }],
+        xaxis: {
+          categories: Object.keys(data)
+        },
+        noData: {
+          text: 'Sem dados'
+        }
+      });
+
+      barChart.render();
+    }
+
+    function renderPieChart(data) {
+
+      if (pieChart) {
+        pieChart.destroy();
+      }
+
+      pieChart = new ApexCharts(document.querySelector('#pieChart'), {
+        chart: {
+          type: 'donut',
+          height: 350,
+          background: 'transparent'
+        },
+        theme: {
+          mode: 'light'
+        },
+        labels: Object.keys(data),
+        series: Object.values(data),
+        noData: {
+          text: 'Sem dados'
+        }
+      });
+
+      pieChart.render();
+    }
+
+    function renderLineChart(data) {
+
+      if (lineChart) {
+        lineChart.destroy();
+      }
+
+      lineChart = new ApexCharts(document.querySelector('#lineChart'), {
+        chart: {
+          type: 'line',
+          height: 350,
+          background: 'transparent',
+          toolbar: {
+            show: false
+          }
+        },
+        stroke: {
+          curve: 'smooth',
+          width: 4
+        },
+        theme: {
+          mode: 'light'
+        },
+        series: [{
+          name: 'Crescimento',
+          data: Object.values(data)
+        }],
+        xaxis: {
+          categories: Object.keys(data)
+        },
+        noData: {
+          text: 'Sem dados'
+        }
+      });
+
+      lineChart.render();
+    }
+
+    // TESTES
+
+    console.assert(
+      parseBrazilianCurrency('-R$ 250,00') === -250,
+      'Erro moeda negativa'
+    );
+
+    console.assert(
+      parseBrazilianCurrency('R$ 2.300,00') === 2300,
+      'Erro moeda brasileira'
+    );
+
+    console.assert(
+      parseBrazilianCurrency('R$ 5.000,00') === 5000,
+      'Erro milhar brasileiro'
+    );
+
+    console.assert(
+      parseBrazilianCurrency('-R$ 1.200,50') === -1200.5,
+      'Erro negativo brasileiro'
+    );
+
+    console.assert(
+      formatDate('2028-05-10') === '10/05/2028',
+      'Erro data ISO'
+    );
+
+    console.assert(
+      formatDate(45418).includes('/'),
+      'Erro data Excel serial'
+    );
+
+  </script>
+
+</body>
+</html>
